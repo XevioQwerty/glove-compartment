@@ -86,7 +86,7 @@ void run() {
         for (;;) WAIT(60000);
     }
     wardrobe::pad::start();
-    logLine("Gloves 1.0: ready. Wardrobe, Accessories, below the last row.");
+    logLine("Gloves 1.2: ready. Wardrobe, Accessories, below the last row.");
     while (true) {
         const Ped player = PLAYER::PLAYER_PED_ID();
         const int active = exists(player) ? playerCharacter(player) : -1;

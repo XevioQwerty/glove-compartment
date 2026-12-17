@@ -11,6 +11,10 @@ BOOL nativeExists(uint64_t) { return TRUE; }
 void scriptRegister(HMODULE, void (*)()) {}
 void scriptUnregister(HMODULE) {}
 void scriptWait(DWORD) {}
+void keyboardHandlerRegister(KeyboardHandler) {}
+void keyboardHandlerUnregister(KeyboardHandler) {}
+unsigned keyboardBlocks=0;
+void blockGameInput(uint32_t what) { assert(what==VH_BLOCK_KEYBOARD); ++keyboardBlocks; }
 void logLine(const char* s) { if (getenv("GLOVES_LOG")) puts(s); }
 void showNotification(const char*) {}
 int createTexture(const char*) { return 1; }
@@ -50,6 +54,22 @@ int main() {
     wchar_t dir[MAX_PATH]{};
     assert(GetTempPathW(MAX_PATH, dir) && GetTempFileNameW(dir, L"glv", 0, store::path));
     Character &j = characters[0], &l = characters[1];
+
+    // Keyboard can enter the first live row without any controller packet.
+    {
+        using namespace wardrobe;
+        shared().alive[2].store(GetTickCount64());
+        pad::set(pad::Last);
+        pad::keyboard(VK_DOWN,0,0,0,0,0,0);
+        assert(pad::state.load()==(pad::Focus | 2<<8));
+        assert(pad::event.exchange(Key::None)==Key::Down && keyboardBlocks==1);
+        pad::keyboard(VK_RETURN,0,0,0,0,0,0);
+        assert(pad::event.exchange(Key::None)==Key::Select && keyboardBlocks==2);
+        pad::set(pad::Off);
+        pad::keyboard(VK_DOWN,0,0,0,0,0,0);
+        assert(pad::event.load()==Key::None && keyboardBlocks==2);
+        shared().alive[2].store(0);
+    }
 
     // Catalog
     assert(j.choices.list.size() + l.choices.list.size() == _countof(catalog));

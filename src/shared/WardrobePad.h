@@ -15,6 +15,31 @@ void set(Route r,int slot=0) {
     if(r!=Off) expiry.store(GetTickCount64()+400);
     state.store(r | slot<<8);
 }
+void keyboard(DWORD key, WORD, BYTE, BOOL, BOOL alt, BOOL held, BOOL released) {
+    if(alt || held || released || GetTickCount64()>expiry.load()) return;
+    Key button;
+    switch(key) {
+        case VK_UP: button=Key::Up; break;
+        case VK_DOWN: button=Key::Down; break;
+        case VK_LEFT: button=Key::Left; break;
+        case VK_RIGHT: button=Key::Right; break;
+        case VK_RETURN: button=Key::Select; break;
+        case VK_ESCAPE:
+        case VK_BACK: button=Key::Back; break;
+        default: return;
+    }
+    int now=state.load();
+    const int route=now&255;
+    if(route==Last && button==Key::Down) {
+        const int first=nextSlot(0);
+        if(!first || !state.compare_exchange_strong(now,Focus | first<<8)) return;
+    } else if(route!=Focus && route!=List) return;
+
+    blockGameInput(VH_BLOCK_KEYBOARD);
+    Key empty=Key::None;
+    event.compare_exchange_strong(empty,button);
+}
+
 struct Filter {
     unsigned held=0, masked=0;
     uint64_t sequence=0, stamp=0;
@@ -93,14 +118,21 @@ void* gamepadReader(Addr exe) {
     }
     return nullptr;
 }
-bool hook() {
+bool minHookReady=false;
+void hook() {
+    keyboardHandlerRegister(keyboard);
+    if(MH_Initialize()!=MH_OK) {
+        logLine(ROW_LOG ": hook initialization failed; keyboard navigation available");
+        return;
+    }
+    minHookReady=true;
     auto fn=gamepadReader(Addr(GetModuleHandleW(nullptr)));
-    if(!fn) { logLine(ROW_LOG ": incompatible GameInput build, wardrobe disabled"); return false; }
-    if(MH_Initialize()!=MH_OK) { logLine(ROW_LOG ": hook initialization failed"); return false; }
-    if(MH_CreateHook(fn,reinterpret_cast<void*>(read),reinterpret_cast<void**>(&original))!=MH_OK ||
-        MH_EnableHook(fn)!=MH_OK) { MH_Uninitialize(); logLine(ROW_LOG ": GameInput unavailable"); return false; }
-    target=fn;
-    logLine(ROW_LOG ": GameInput ready");
+    if(fn && MH_CreateHook(fn,reinterpret_cast<void*>(read),reinterpret_cast<void**>(&original))==MH_OK &&
+        MH_EnableHook(fn)==MH_OK) {
+        target=fn;
+        logLine(ROW_LOG ": GameInput ready");
+    } else logLine(ROW_LOG ": GameInput unavailable; keyboard navigation available");
+
     constexpr unsigned char ctor[]={0x56,0x57,0x48,0x83,0xec,0x28,0x48,0x89,0xce,0xe8,0x42,0xe0,0xd5,0xff,0x48,0x8d};
     unsigned char bytes[sizeof(ctor)]{};
     auto address=reinterpret_cast<void*>(Addr(getGameBase())+0x1a3f430);
@@ -111,33 +143,32 @@ bool hook() {
         shared().factory.store(1);
         logLine(ROW_LOG ": menu controller tracking ready");
     }
-    return true;
 }
 // The first plugin to get here hooks for both. If it is ever unloaded, the
 // other one takes over on its next call.
 bool start() {
-    static bool failed=false;
     auto& s=shared();
     s.registered.fetch_or(1u<<ROW_SLOT);
     if(s.ready.load()) return true;
-    if(failed) return false;
-    static char self;
     Addr none=0;
-    if(!s.host.compare_exchange_strong(none,Addr(&self))) return false;
-    if(hook()) { s.ready.store(1); return true; }
-    failed=true;
-    s.host.store(0);
-    return false;
+    if(!s.host.compare_exchange_strong(none,Addr(&original))) return false;
+    hook();
+    s.ready.store(1);
+    return true;
 }
 void stop() {
     shared().alive[ROW_SLOT].store(0);
-    if(target) {
+    if(shared().host.load()==Addr(&original)) {
+        keyboardHandlerUnregister(keyboard);
         set(Off);
         shared().ready.store(0);
         shared().factory.store(0);
         if(factory) MH_DisableHook(factory);
-        MH_DisableHook(target);
-        MH_Uninitialize();
+        if(target) MH_DisableHook(target);
+        if(minHookReady) MH_Uninitialize();
+        minHookReady=false;
+        event.store(Key::None);
+        shared().held.store(0);
         target=factory=nullptr;
         shared().host.store(0);
     }

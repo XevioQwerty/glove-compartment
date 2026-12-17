@@ -1,6 +1,6 @@
 # Builds Gloves.asi and GlovesUI with the same toolchain as Too Much Baggage (Zig, ViceHook SDK, MinHook).
-$ErrorActionPreference = 'Stop'
 param([string]$Tools = (Join-Path $PSScriptRoot '..\..\tools'))
+$ErrorActionPreference = 'Stop'
 $zig = Join-Path $tools 'zig-0.17.1\zig-x86_64-windows-0.17.1\zig.exe'
 $sdk = Join-Path $tools 'ViceHook-0.3.2\SDK'
 $mh = Join-Path $tools 'minhook-v1.3.3'

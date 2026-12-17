@@ -2,7 +2,7 @@
 
 *Mods that feel like they belong.*
 
-Version 1.0.0 · [Changelog](CHANGELOG.md)
+Version 1.2 · [Changelog](CHANGELOG.md)
 
 Expanded glove customization for GTA VI. Access hidden, story-exclusive and NPC glove styles directly through the wardrobe, with on-demand clothing streaming and outfit-specific persistence.
 
@@ -14,7 +14,7 @@ Copy `Gloves.asi` and the `GlovesUI` folder into the `mods` folder next to `Vice
 ## Use
 At a wardrobe open Accessories. Highlight Watches, press Down until Gloves is highlighted (Stash Bags comes first when installed). Press Select to browse, Left/Right to preview, Up/Down to jump between styles, Select to save, Back to cancel. Default keeps the outfit's own gloves, No gloves takes them off.
 
-About 240 pairs in ten styles are offered. Pairs the game has not loaded are fetched when you stop on them, usually in under a second. A pair that cannot be put on shows a short message and your saved choice is kept.
+237 pairs across Jason and Lucia in ten styles are offered. Pairs the game has not loaded are fetched when you stop on them, usually in under a second. A pair that cannot be put on shows a short message and your saved choice is kept.
 
 ## Together with Too Much Baggage
 Install Too Much Baggage 1.8 or newer. Both rows share one input hook and one outfit key, which ignores gloves, so changing gloves does not change the bag an outfit remembers.
@@ -39,3 +39,7 @@ Run `.\Build.ps1 -Tools .\tools` in PowerShell with these paths under `tools`.
 - `minhook-v1.3.3` with `include` and `src`
 
 The plugin and generated UI folder appear under `build`. See [LICENSE](LICENSE) for licensing.
+
+## Keyboard wardrobe controls
+
+With Watches highlighted in Accessories, press Down to reach the added rows. Use Enter to open or save, the arrow keys to browse, and Esc or Backspace to go back. For keyboard navigation with both mods installed, use Too Much Baggage 1.9 and Glove Compartment 1.2 together.
