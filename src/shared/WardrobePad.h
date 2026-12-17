@@ -1,0 +1,145 @@
+#pragma once
+namespace pad {
+struct State { unsigned buttons; float axes[6]; };
+struct Reading { void* table; uint64_t refs; void* device; uint64_t sequence, timestamp; };
+using Read = bool (*)(const Reading*,State*);
+Read original=nullptr;
+void* target=nullptr;
+enum Route : int { Off, Last, Focus, List };
+auto& state=shared().state;
+auto& expiry=shared().expiry;
+auto& event=shared().event;
+auto& recent=shared().recent;
+auto& serial=shared().serial;
+void set(Route r,int slot=0) {
+    if(r!=Off) expiry.store(GetTickCount64()+400);
+    state.store(r | slot<<8);
+}
+struct Filter {
+    unsigned held=0, masked=0;
+    uint64_t sequence=0, stamp=0;
+    void* device=nullptr;
+    unsigned apply(const Reading& packet,unsigned buttons) {
+        if (packet.device!=device) {
+            if(GetTickCount64()>expiry.load()) masked=0;
+            if(!buttons) return buttons;
+            if (masked) return buttons;
+            *this={}; device=packet.device;
+        }
+        const int now=state.load(), r=now&255;
+        if(GetTickCount64()>expiry.load()) masked=0;
+        else if(packet.timestamp<stamp || (packet.timestamp==stamp && packet.sequence<=sequence))
+            return buttons & ~((r==Focus || r==List)?0x3ccu:masked);
+        stamp=packet.timestamp;
+        sequence=packet.sequence;
+        unsigned edge=buttons & ~held;
+        if((held^buttons)&0x3c0) shared().heldAt.store(GetTickCount64());
+        held=buttons;
+        shared().held.store(buttons&0x3c0);
+        masked &= buttons;
+        if (r==Off || GetTickCount64()>expiry.load()) return buttons & ~masked;
+        if (r==Last && (edge&128)) {
+            const int first=nextSlot(0);
+            int was=now;
+            if(first && state.compare_exchange_strong(was,Focus | first<<8)) {
+                event.store(Key::Down);
+                masked |= buttons & 0x3cc;
+            }
+        } else if (r==Focus || r==List) {
+            masked |= buttons & 0x3cc;
+            Key k=edge&8?Key::Back:edge&4?Key::Select:edge&64?Key::Up:
+                  edge&128?Key::Down:edge&256?Key::Left:edge&512?Key::Right:Key::None;
+            Key empty=Key::None;
+            if(k!=Key::None) event.compare_exchange_strong(empty,k);
+        }
+        return buttons & ~masked;
+    }
+};
+bool read(const Reading* packet,State* out) {
+    if (!original(packet,out)) return false;
+    static SRWLOCK lock=SRWLOCK_INIT;
+    static Filter filter;
+    AcquireSRWLockExclusive(&lock);
+    out->buttons=filter.apply(*packet,out->buttons);
+    ReleaseSRWLockExclusive(&lock);
+    return true;
+}
+// Watch shop controllers as they are constructed. Verify the full live
+// Accessories path before accepting any address, including recycled ones.
+using Construct=Addr (*)(Addr);
+Construct construct=nullptr;
+void* factory=nullptr;
+Addr created(Addr self) {
+    Addr result=construct(self);
+    recent[serial.fetch_add(1)%128].store(self);
+    return result;
+}
+void* gamepadReader(Addr exe) {
+    auto nt=reinterpret_cast<IMAGE_NT_HEADERS*>(exe+reinterpret_cast<IMAGE_DOS_HEADER*>(exe)->e_lfanew);
+    struct Build { DWORD stamp,size,reader,slot; };
+    constexpr Build builds[]={
+        {0x6b1b6aac,0x432c000,0x61e790,0xf5d4e0},
+        {0x6b1d04ed,0x434f000,0x6b2500,0xf2e570},
+        {0x6b1dabc2,0x43ca000,0x6dcbb0,0xf97cd0}
+    };
+    constexpr unsigned char signature[]={
+        0x48,0x85,0xd2,0x0f,0x94,0xc0,0x0a,0x41,0x28,0x75,0x17,0xc5,0xf8,0x10,0x41,0x2c,
+        0x4c,0x8b,0x41,0x3c,0x8b,0x49,0x44,0x89,0x4a,0x18,0x4c,0x89,0x42,0x10,0xc5,0xf8,
+        0x11,0x02,0x34,0x01,0xc3};
+    for(auto b:builds) {
+        if(nt->FileHeader.TimeDateStamp!=b.stamp || nt->OptionalHeader.SizeOfImage!=b.size) continue;
+        auto fn=reinterpret_cast<void*>(exe+b.reader);
+        if(*reinterpret_cast<void**>(exe+b.slot)==fn && !std::memcmp(fn,signature,sizeof(signature))) return fn;
+    }
+    return nullptr;
+}
+bool hook() {
+    auto fn=gamepadReader(Addr(GetModuleHandleW(nullptr)));
+    if(!fn) { logLine(ROW_LOG ": incompatible GameInput build, wardrobe disabled"); return false; }
+    if(MH_Initialize()!=MH_OK) { logLine(ROW_LOG ": hook initialization failed"); return false; }
+    if(MH_CreateHook(fn,reinterpret_cast<void*>(read),reinterpret_cast<void**>(&original))!=MH_OK ||
+        MH_EnableHook(fn)!=MH_OK) { MH_Uninitialize(); logLine(ROW_LOG ": GameInput unavailable"); return false; }
+    target=fn;
+    logLine(ROW_LOG ": GameInput ready");
+    constexpr unsigned char ctor[]={0x56,0x57,0x48,0x83,0xec,0x28,0x48,0x89,0xce,0xe8,0x42,0xe0,0xd5,0xff,0x48,0x8d};
+    unsigned char bytes[sizeof(ctor)]{};
+    auto address=reinterpret_cast<void*>(Addr(getGameBase())+0x1a3f430);
+    if(readGame(0x1a3f430,bytes) && !std::memcmp(bytes,ctor,sizeof(bytes)) &&
+        MH_CreateHook(address,reinterpret_cast<void*>(created),reinterpret_cast<void**>(&construct))==MH_OK &&
+        MH_EnableHook(address)==MH_OK) {
+        factory=address;
+        shared().factory.store(1);
+        logLine(ROW_LOG ": menu controller tracking ready");
+    }
+    return true;
+}
+// The first plugin to get here hooks for both. If it is ever unloaded, the
+// other one takes over on its next call.
+bool start() {
+    static bool failed=false;
+    auto& s=shared();
+    s.registered.fetch_or(1u<<ROW_SLOT);
+    if(s.ready.load()) return true;
+    if(failed) return false;
+    static char self;
+    Addr none=0;
+    if(!s.host.compare_exchange_strong(none,Addr(&self))) return false;
+    if(hook()) { s.ready.store(1); return true; }
+    failed=true;
+    s.host.store(0);
+    return false;
+}
+void stop() {
+    shared().alive[ROW_SLOT].store(0);
+    if(target) {
+        set(Off);
+        shared().ready.store(0);
+        shared().factory.store(0);
+        if(factory) MH_DisableHook(factory);
+        MH_DisableHook(target);
+        MH_Uninitialize();
+        target=factory=nullptr;
+        shared().host.store(0);
+    }
+}
+}
