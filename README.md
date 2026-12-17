@@ -1,12 +1,10 @@
 # Glove Compartment
 
-*Mods that feel like they belong.*
-
 Version 1.2 · [Changelog](CHANGELOG.md)
 
 Expanded glove customization for GTA VI. Access hidden, story-exclusive and NPC glove styles directly through the wardrobe, with on-demand clothing streaming and outfit-specific persistence.
 
-GTA VI Xbox build 1.0.2.1 (game build 1794606036), Vodka with ViceHook. Works alone or together with Too Much Baggage 1.8. Needs nothing else: no NMVI, no replaced archives.
+GTA VI Xbox build 1.0.2.1 (game build 1794606036), Vodka with ViceHook. Works alone or together with Too Much Baggage 1.8.
 
 ## Install
 Copy `Gloves.asi` and the `GlovesUI` folder into the `mods` folder next to `ViceHook.dll`. Remove them to uninstall. `Gloves.ini` is created beside the plugin when you save; keep it when updating.
