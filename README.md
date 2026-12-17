@@ -1,7 +1,5 @@
 # Glove Compartment
 
-*Mods that feel like they belong.*
-
 Version 1.0.0 · [Changelog](CHANGELOG.md)
 
 Expanded glove customization for GTA VI. Access hidden, story-exclusive and NPC glove styles directly through the wardrobe, with on-demand clothing streaming and outfit-specific persistence.
