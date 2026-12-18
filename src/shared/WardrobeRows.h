@@ -88,6 +88,11 @@ Place place(const View& v) {
 Key enter(const View& v,bool& mine) {
     auto& s=shared();
     s.alive[ROW_SLOT].store(GetTickCount64());
+#ifdef WARDROBE_TRACE
+    static int lastCursor=-1;
+    if(lastCursor!=v.cursor) { pad::trace('C',v.cursor,v.watchIndex,pad::state.load()); lastCursor=v.cursor; }
+    pad::flushTrace();
+#endif
     int now=pad::state.load();
     const int slot=now>>8;
     if(slot && (v.cursor!=v.watchIndex || !present(slot)))
@@ -98,7 +103,9 @@ Key enter(const View& v,bool& mine) {
         if(now==route || pad::state.compare_exchange_strong(now,route)) pad::expiry.store(GetTickCount64()+400);
         return Key::None;
     }
-    return mine?pad::event.exchange(Key::None):Key::None;
+    const Key taken=mine?pad::event.exchange(Key::None):Key::None;
+    if(taken!=Key::None) pad::trace('E',int(taken),ROW_SLOT,pad::state.load());
+    return taken;
 }
 // After handling a button: stay here, or move to the neighbouring row.
 void leave(bool stock,bool list,Key button) {

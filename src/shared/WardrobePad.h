@@ -11,11 +11,50 @@ auto& expiry=shared().expiry;
 auto& event=shared().event;
 auto& recent=shared().recent;
 auto& serial=shared().serial;
+#ifdef WARDROBE_TRACE
+// Diagnostic only. Entries are queued from any thread and written by the host's tick.
+struct Trace { ULONGLONG at; char src; int a,b,c; };
+Trace ring[256];
+std::atomic<unsigned> head{0};
+unsigned tail=0;
+void trace(char src,int a=0,int b=0,int c=0) {
+    ring[head.fetch_add(1)%256]={GetTickCount64(),src,a,b,c};
+}
+void flushTrace() {
+    unsigned end=head.load();
+    if(end-tail>256) tail=end-256;
+    for(;tail!=end;++tail) {
+        const Trace& t=ring[tail%256];
+        char line[160];
+        std::snprintf(line,sizeof(line),"%s trace %llu %c %d %d %d",ROW_LOG,(unsigned long long)t.at,t.src,t.a,t.b,t.c);
+        logLine(line);
+    }
+}
+#else
+inline void trace(char,int=0,int=0,int=0) {}
+inline void flushTrace() {}
+#endif
 void set(Route r,int slot=0) {
     if(r!=Off) expiry.store(GetTickCount64()+400);
     state.store(r | slot<<8);
 }
+// With the GameInput filter active, one key press arrives twice: as this key
+// callback and as the pad bit VIctory derives from the key. The first to
+// arrive is used, and the same button from the other source within 250 ms is
+// dropped. Two presses from one source are never merged.
+std::atomic<ULONGLONG> seen[7];
+bool fresh(Key button,int via) {
+    auto& slot=seen[int(button)];
+    const ULONGLONG at=GetTickCount64();
+    ULONGLONG old=slot.load();
+    for(;;) {
+        if(old && at-(old>>1)<250 && int(old&1)!=via) return false;
+        if(slot.compare_exchange_weak(old,at<<1|ULONGLONG(via))) return true;
+    }
+}
 void keyboard(DWORD key, WORD, BYTE, BOOL, BOOL alt, BOOL held, BOOL released) {
+    if(key==VK_UP||key==VK_DOWN||key==VK_LEFT||key==VK_RIGHT||key==VK_RETURN||key==VK_ESCAPE||key==VK_BACK)
+        trace('K',int(key),(held?1:0)|(released?2:0)|(alt?4:0)|(GetTickCount64()>expiry.load()?8:0),state.load());
     if(alt || held || released || GetTickCount64()>expiry.load()) return;
     Key button;
     switch(key) {
@@ -30,14 +69,18 @@ void keyboard(DWORD key, WORD, BYTE, BOOL, BOOL alt, BOOL held, BOOL released) {
     }
     int now=state.load();
     const int route=now&255;
-    if(route==Last && button==Key::Down) {
+    if(!(route==Focus || route==List || (route==Last && button==Key::Down))) return;
+    if(!fresh(button,1)) { trace('d',int(button)); return; }
+    if(route==Last) {
         const int first=nextSlot(0);
         if(!first || !state.compare_exchange_strong(now,Focus | first<<8)) return;
-    } else if(route!=Focus && route!=List) return;
-
-    blockGameInput(VH_BLOCK_KEYBOARD);
+    }
+    // Blocking a key VIctory turns into a pad bit makes it look released and then
+    // pressed again, which is a second press. Block only when there is no filter.
+    if(!target) blockGameInput(VH_BLOCK_KEYBOARD);
     Key empty=Key::None;
-    event.compare_exchange_strong(empty,button);
+    const bool stored=event.compare_exchange_strong(empty,button);
+    trace('k',int(button),stored,state.load());
 }
 
 struct Filter {
@@ -58,6 +101,7 @@ struct Filter {
         stamp=packet.timestamp;
         sequence=packet.sequence;
         unsigned edge=buttons & ~held;
+        if(edge&0x3cc) trace('P',int(edge&0x3cc),r,now>>8);
         if((held^buttons)&0x3c0) shared().heldAt.store(GetTickCount64());
         held=buttons;
         shared().held.store(buttons&0x3c0);
@@ -66,7 +110,8 @@ struct Filter {
         if (r==Last && (edge&128)) {
             const int first=nextSlot(0);
             int was=now;
-            if(first && state.compare_exchange_strong(was,Focus | first<<8)) {
+            if(first && fresh(Key::Down,0) && state.compare_exchange_strong(was,Focus | first<<8)) {
+                trace('p',int(Key::Down),1,int(Focus | first<<8));
                 event.store(Key::Down);
                 masked |= buttons & 0x3cc;
             }
@@ -75,7 +120,7 @@ struct Filter {
             Key k=edge&8?Key::Back:edge&4?Key::Select:edge&64?Key::Up:
                   edge&128?Key::Down:edge&256?Key::Left:edge&512?Key::Right:Key::None;
             Key empty=Key::None;
-            if(k!=Key::None) event.compare_exchange_strong(empty,k);
+            if(k!=Key::None && fresh(k,0)) { const bool stored=event.compare_exchange_strong(empty,k); trace('p',int(k),stored,now); }
         }
         return buttons & ~masked;
     }

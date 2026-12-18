@@ -71,6 +71,101 @@ int main() {
         shared().alive[2].store(0);
     }
 
+    // One press must move one step, whichever of the two inputs sees it first.
+    {
+        using namespace wardrobe;
+        shared().alive[1].store(GetTickCount64());
+        shared().alive[2].store(GetTickCount64());
+        pad::Filter f;
+        uint64_t stamp = 100;
+        auto packet = [&](unsigned buttons) {
+            pad::Reading r{nullptr, 1, &f, stamp, stamp};
+            ++stamp;
+            return f.apply(r, buttons);
+        };
+        auto take = []() { return pad::event.exchange(Key::None); };
+        auto settle = []() { Sleep(300); pad::event.store(Key::None); shared().alive[1].store(GetTickCount64()); shared().alive[2].store(GetTickCount64()); };
+        const unsigned DOWN = 128, UP = 64, RIGHT = 512, SELECT = 4;
+
+        Sleep(300);  // the keyboard checks above count as recent presses
+        // Pad first (the usual order), then the key callback for the same press.
+        pad::set(pad::Last); packet(0);
+        packet(DOWN);
+        assert(pad::state.load() == (pad::Focus | 1 << 8) && take() == Key::Down);
+        pad::keyboard(VK_DOWN, 0, 0, 0, 0, 0, 0);
+        assert(take() == Key::None && pad::state.load() == (pad::Focus | 1 << 8));
+        packet(0); settle();
+
+        // Key callback first, then the pad bit VIctory derives from it, after the tick used the event.
+        pad::set(pad::Last);
+        pad::keyboard(VK_DOWN, 0, 0, 0, 0, 0, 0);
+        assert(pad::state.load() == (pad::Focus | 1 << 8) && take() == Key::Down);
+        packet(DOWN);
+        assert(take() == Key::None && pad::state.load() == (pad::Focus | 1 << 8));
+        packet(0); settle();
+
+        // Moving down then up inside the window: different buttons are never merged.
+        pad::set(pad::Focus, 1);
+        packet(DOWN); assert(take() == Key::Down);
+        packet(0);
+        pad::keyboard(VK_UP, 0, 0, 0, 0, 0, 0); assert(take() == Key::Up);
+        packet(UP); assert(take() == Key::None);
+        packet(0); settle();
+
+        // Right and Select from the key first, each used once.
+        pad::set(pad::Focus, 2);
+        pad::keyboard(VK_RIGHT, 0, 0, 0, 0, 0, 0); assert(take() == Key::Right);
+        packet(RIGHT); assert(take() == Key::None);
+        packet(0); settle();
+        pad::set(pad::Focus, 2);
+        pad::keyboard(VK_RETURN, 0, 0, 0, 0, 0, 0); assert(take() == Key::Select);
+        packet(SELECT); assert(take() == Key::None);
+        packet(0); settle();
+
+        // Controller alone: every press counts, including quick repeats of one button.
+        pad::set(pad::Focus, 2);
+        packet(RIGHT); assert(take() == Key::Right);
+        packet(0);
+        packet(RIGHT); assert(take() == Key::Right);
+        packet(0);
+        packet(UP); assert(take() == Key::Up);
+        packet(0);
+        packet(SELECT); assert(take() == Key::Select);
+        packet(0); settle();
+        // The pad bits stay hidden from the game while a row has focus.
+        pad::set(pad::Focus, 2);
+        assert(packet(DOWN | 1) == 1u);
+        packet(0); settle();
+
+        // Two key presses from the keyboard alone (no pad bits) both count.
+        pad::set(pad::Focus, 2);
+        pad::keyboard(VK_RIGHT, 0, 0, 0, 0, 0, 0); assert(take() == Key::Right);
+        pad::keyboard(VK_RIGHT, 0, 0, 0, 0, 0, 0); assert(take() == Key::Right);
+        settle();
+
+        // A held key repeats and a released key are ignored, as before.
+        pad::set(pad::Focus, 2);
+        pad::keyboard(VK_RIGHT, 0, 0, 0, 0, 1, 0); assert(take() == Key::None);
+        pad::keyboard(VK_RIGHT, 0, 0, 0, 0, 1, 1); assert(take() == Key::None);
+
+        // With the GameInput filter installed the game's input is not blocked: blocking a key
+        // VIctory turns into a pad bit made it look released and pressed again, a second press.
+        void* const keep = pad::target;
+        const unsigned before = keyboardBlocks;
+        pad::target = &f;
+        pad::set(pad::Focus, 2); settle();
+        pad::keyboard(VK_LEFT, 0, 0, 0, 0, 0, 0);
+        assert(take() == Key::Left && keyboardBlocks == before);
+        pad::target = keep;
+        settle(); pad::set(pad::Focus, 2);
+        pad::keyboard(VK_LEFT, 0, 0, 0, 0, 0, 0);
+        assert(take() == Key::Left && keyboardBlocks == before + 1);
+
+        pad::set(pad::Off); pad::event.store(Key::None);
+        shared().alive[1].store(0); shared().alive[2].store(0);
+        puts("PASS: one key press moves one step, from either input, controller unchanged");
+    }
+
     // Catalog
     assert(j.choices.list.size() + l.choices.list.size() == _countof(catalog));
     for (auto& c : characters) {
