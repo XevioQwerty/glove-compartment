@@ -144,6 +144,51 @@ Addr created(Addr self) {
     recent[serial.fetch_add(1)%128].store(self);
     return result;
 }
+// Any other Vodka build: find the reader by what it does rather than by build.
+// It returns false when out is null or the reading's flag at +0x28 is set, and
+// otherwise copies the 0x1c-byte state at +0x2c into out. The compiler may lay
+// out that copy differently (the 18 Dec 2026 build does), so only the start,
+// the field offsets and the shared "xor al,1; ret" exit are fixed. Accept it
+// only if exactly one function in executable code has that shape and exactly
+// one pointer slot in read-only or data sections (its vtable) points to it.
+bool scanned=false;
+bool readerShape(const unsigned char* p,const unsigned char* end) {
+    constexpr unsigned char head[]={0x48,0x85,0xd2,0x0f,0x94,0xc0,0x0a,0x41,0x28,0x75};
+    constexpr unsigned char load[]={0xc5,0xf8,0x10,0x41,0x2c};
+    if(end-p<0x40 || std::memcmp(p,head,sizeof(head))) return false;
+    const unsigned skip=p[10];
+    if(skip<8 || skip>0x20 || std::memcmp(p+11,load,sizeof(load))) return false;
+    const unsigned char* exit=p+11+skip;
+    return exit[0]==0x34 && exit[1]==0x01 && exit[2]==0xc3;
+}
+void* scanReader(Addr exe,IMAGE_NT_HEADERS* nt) {
+    auto first=IMAGE_FIRST_SECTION(nt);
+    const unsigned count=nt->FileHeader.NumberOfSections;
+    const unsigned char* fn=nullptr;
+    for(unsigned i=0;i<count;++i) {
+        const auto& s=first[i];
+        if(!(s.Characteristics&IMAGE_SCN_MEM_EXECUTE)) continue;
+        auto p=reinterpret_cast<const unsigned char*>(exe+s.VirtualAddress);
+        auto end=p+s.Misc.VirtualSize;
+        for(;p<end;++p) {
+            if(*p!=0x48 || !readerShape(p,end)) continue;
+            if(fn) return nullptr;
+            fn=p;
+        }
+    }
+    if(!fn) return nullptr;
+    unsigned slots=0;
+    for(unsigned i=0;i<count;++i) {
+        const auto& s=first[i];
+        if((s.Characteristics&IMAGE_SCN_MEM_EXECUTE) || !(s.Characteristics&IMAGE_SCN_CNT_INITIALIZED_DATA)) continue;
+        auto p=reinterpret_cast<const Addr*>(exe+s.VirtualAddress);
+        auto n=s.Misc.VirtualSize/sizeof(Addr);
+        for(size_t k=0;k<n;++k) if(p[k]==Addr(fn)) ++slots;
+    }
+    if(slots!=1) return nullptr;
+    scanned=true;
+    return const_cast<unsigned char*>(fn);
+}
 void* gamepadReader(Addr exe) {
     auto nt=reinterpret_cast<IMAGE_NT_HEADERS*>(exe+reinterpret_cast<IMAGE_DOS_HEADER*>(exe)->e_lfanew);
     struct Build { DWORD stamp,size,reader,slot; };
@@ -161,7 +206,7 @@ void* gamepadReader(Addr exe) {
         auto fn=reinterpret_cast<void*>(exe+b.reader);
         if(*reinterpret_cast<void**>(exe+b.slot)==fn && !std::memcmp(fn,signature,sizeof(signature))) return fn;
     }
-    return nullptr;
+    return scanReader(exe,nt);
 }
 bool minHookReady=false;
 void hook() {
@@ -175,7 +220,7 @@ void hook() {
     if(fn && MH_CreateHook(fn,reinterpret_cast<void*>(read),reinterpret_cast<void**>(&original))==MH_OK &&
         MH_EnableHook(fn)==MH_OK) {
         target=fn;
-        logLine(ROW_LOG ": GameInput ready");
+        logLine(scanned?ROW_LOG ": GameInput ready (reader found by scan)":ROW_LOG ": GameInput ready");
     } else logLine(ROW_LOG ": GameInput unavailable; keyboard navigation available");
 
     constexpr unsigned char ctor[]={0x56,0x57,0x48,0x83,0xec,0x28,0x48,0x89,0xce,0xe8,0x42,0xe0,0xd5,0xff,0x48,0x8d};

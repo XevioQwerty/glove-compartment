@@ -1,5 +1,9 @@
 # Changelog
 
+## v1.2.2
+
+Fixes controller navigation after the Vodka update of 18 Dec 2026. Older versions recognised the controller reader in only three exact Vodka builds, so on the new build the controller could not reach the added rows. When the build is not in its list, the mod now finds the reader by its shape, so new Vodka builds work as long as the reader keeps the same layout. It logs `GameInput ready (reader found by scan)` when it does. Keyboard behaviour is unchanged. The same fix ships in Too Much Baggage 1.9.4; use both updated together.
+
 ## v1.2.1
 
 Fixes keyboard navigation in the wardrobe rows. A key held for about a tenth of a second counted as a second press, so Down from Watches skipped the Stash Bags row, Up skipped back to Watches, and gloves were skipped while cycling. One press now moves one step. The same fix ships in Too Much Baggage 1.9.3; use both updated together. Controller behaviour is unchanged.
