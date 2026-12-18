@@ -4,11 +4,7 @@
 
 Browse 237 pairs of gloves in the wardrobe, including hidden, story-exclusive and NPC styles, and save a choice for each outfit.
 
-[**Download**](https://github.com/sjackp/glove-compartment/releases/latest) ·
-[Install](#install) ·
-[Guide](GUIDE.md) ·
-[Report a problem](#report-a-problem) ·
-[Changelog](CHANGELOG.md)
+[**Download**](https://github.com/sjackp/glove-compartment/releases/latest) · [Discord](https://discord.gg/H2VmPuv2kh) · [Fluxer](https://fluxer.gg/Z0qk4uIE) · [Install](#install) · [Guide](GUIDE.md) · [Report a problem](#report-a-problem) · [Changelog](CHANGELOG.md)
 
 </div>
 
