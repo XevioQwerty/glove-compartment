@@ -22,7 +22,7 @@ Browse 237 pairs of gloves in the wardrobe, including hidden, story-exclusive an
 2. Copy `Gloves.asi` and the entire `GlovesUI` folder into the `mods` folder beside `ViceHook.dll`.
 3. Start the game and load a save.
 
-To update, replace the plugin and UI folder and keep `Gloves.ini` to preserve your choices. If you use both wardrobe mods, pair Glove Compartment 1.2.2 with [Too Much Baggage 1.9.4](https://github.com/sjackp/Too-Much-Baggage/releases/tag/v1.9.4).
+To update, replace the plugin and UI folder and keep `Gloves.ini` to preserve your choices. If you use both wardrobe mods, pair Glove Compartment 1.2.3 with [Too Much Baggage 1.9.5](https://github.com/sjackp/Too-Much-Baggage/releases/tag/v1.9.5).
 
 ## Use it in the wardrobe
 
@@ -34,7 +34,7 @@ On keyboard, use the arrow keys to move, **Enter** to select, and **Esc** or **B
 
 ## If something is wrong
 
-- **Gloves is missing.** Start at **Watches** and move Down past **Stash Bags** if it’s installed. If the row is still missing, check `mods\ViceHook.log` for `Gloves 1.2.2: ready`.
+- **Gloves is missing.** Start at **Watches** and move Down past **Stash Bags** if it’s installed. If the row is still missing, check `mods\ViceHook.log` for `Gloves 1.2.3: ready`.
 - **The controller can’t reach the row.** Check `mods\ViceHook.log` after loading a save. `GameInput ready` includes the case where the reader was found by scan. If the log says `GameInput unavailable`, use the keyboard for the added row.
 
 For other symptoms, see [known issues](GUIDE.md#known-issues).

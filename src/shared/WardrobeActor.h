@@ -29,6 +29,39 @@ int findActor(const Actor* pool,unsigned n,unsigned player) {
     }
     return found;
 }
+// Some runners reserve the whole pool but leave unused pages uncommitted.
+bool readSmallChunks(Addr data,Actor (&snapshot)[600],const char** failure=nullptr) {
+    constexpr unsigned chunkSize=16;
+    const auto fail=[failure](const char* reason) {
+        if(failure) *failure=reason;
+        return false;
+    };
+    for(unsigned start=0;start<600;start+=chunkSize) {
+        Actor chunk[chunkSize];
+        const unsigned remaining=600-start;
+        const Addr address=data+start*sizeof(Actor);
+        if(remaining>=chunkSize && copy(address,chunk)) {
+            std::memcpy(snapshot+start,chunk,sizeof(chunk));
+            continue;
+        }
+        for(unsigned i=0;i<chunkSize && i<remaining;++i) {
+            const Addr slot=address+i*sizeof(Actor);
+            Actor& actor=snapshot[start+i];
+            if(copy(slot,actor)) continue;
+            MEMORY_BASIC_INFORMATION region{};
+            if(!VirtualQuery(reinterpret_cast<const void*>(slot),&region,sizeof(region)))
+                return fail("ped pool slot memory query failed");
+            const Addr offset=slot-Addr(region.BaseAddress);
+            if(region.State!=MEM_FREE && region.State!=MEM_RESERVE)
+                return fail("committed ped pool slot unreadable");
+            if(offset>=region.RegionSize || region.RegionSize-offset<sizeof(Actor))
+                return fail("unreadable ped pool slot crosses a memory region boundary");
+            // The entire slot is uncommitted. Nothing there can match the player.
+            actor={};
+        }
+    }
+    return true;
+}
 struct Guard {
     Addr lock=Addr(getGameBase())+0xaad44e0;
     Guard(){game<void(*)(Addr)>(0x4b40)(lock);}
@@ -55,7 +88,7 @@ Ped wardrobeActor(Ped player) {
         cached={};
     }
     static Actor snapshot[600];
-    if(!copy(pool.data,snapshot)) return {};
+    if(!copy(pool.data,snapshot) && !readSmallChunks(pool.data,snapshot)) return {};
     int chosen=findActor(snapshot,pool.n,index);
     if(chosen<0) return {};
     Addr target=pool.data+chosen*sizeof(Actor);
