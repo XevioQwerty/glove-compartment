@@ -14,7 +14,12 @@ void scriptWait(DWORD) {}
 void keyboardHandlerRegister(KeyboardHandler) {}
 void keyboardHandlerUnregister(KeyboardHandler) {}
 unsigned keyboardBlocks=0;
-void blockGameInput(uint32_t what) { assert(what==VH_BLOCK_KEYBOARD); ++keyboardBlocks; }
+unsigned padBlocks=0;
+unsigned blockedKeys=0;
+void blockGameInput(uint32_t what) {
+    if (what==VH_BLOCK_KEYBOARD) ++keyboardBlocks;
+    else { assert(what==2); ++padBlocks; }
+}
 void logLine(const char* s) { if (getenv("GLOVES_LOG")) puts(s); }
 void showNotification(const char*) {}
 int createTexture(const char*) { return 1; }
@@ -68,6 +73,71 @@ int main() {
         pad::set(pad::Off);
         pad::keyboard(VK_DOWN,0,0,0,0,0,0);
         assert(pad::event.load()==Key::None && keyboardBlocks==2);
+        shared().alive[2].store(0);
+    }
+    {
+        using namespace wardrobe;
+        for (auto& press : pad::seen) press.store(0);
+        pad::larpInput=true;
+        pad::blockKey=[](int) { ++blockedKeys; };
+        shared().alive[2].store(GetTickCount64());
+        pad::set(pad::Last);
+        pad::suppressFallback(pad::Last);
+        assert(blockedKeys==1 && padBlocks==0);
+        pad::keyboard(0xcb,0,0,0,0,0,0);
+        assert(pad::event.load()==Key::None && pad::state.load()==pad::Last);
+        pad::keyboard(0xcc,0,0,0,0,0,0);
+        assert(pad::state.load()==(pad::Focus | 2<<8));
+        assert(pad::event.exchange(Key::None)==Key::Down && padBlocks==1);
+        pad::keyboard(VK_DOWN,0,0,0,0,0,0);
+        assert(pad::event.load()==Key::None);
+        pad::keyboard(0xcc,0,0,0,0,1,0);
+        assert(pad::event.load()==Key::None);
+        pad::keyboard(0xc3,0,0,0,0,0,0);
+        assert(pad::event.exchange(Key::None)==Key::Select);
+        pad::keyboard(0xc4,0,0,0,0,0,0);
+        assert(pad::event.exchange(Key::None)==Key::Back);
+        pad::set(pad::Off);
+        pad::larpInput=false;
+        pad::blockKey=nullptr;
+        shared().alive[2].store(0);
+    }
+
+    // LARP with SDL: the game no longer sees the presses the row takes.
+    {
+        using namespace wardrobe;
+        static bool down[16];
+        static bool viceHides;  // ViceHook 0.19 under us: a pad block blanks A, B and the d-pad
+        static unsigned before;
+        viceHides=false;
+        pad::sdlOriginal=[](void*,int b) { viceHides|=padBlocks!=before; return down[b] && !(viceHides && (b<2 || b>=11)); };
+        before=padBlocks;
+        void* device=&down;
+        auto read=[&](int b,bool is) { down[b]=is; return pad::sdlButton(device,b); };
+        for (auto& press : pad::seen) press.store(0);
+        pad::event.store(Key::None);
+        pad::larpInput=true;
+        shared().alive[2].store(GetTickCount64());
+        pad::set(pad::Last);
+        assert(read(11,true));               // Up on the last row stays with the game
+        read(11,false);
+        assert(!read(12,true));              // Down is taken and enters the row
+        assert(pad::event.exchange(Key::None)==Key::Down && (pad::state.load()&255)==pad::Focus);
+        pad::keyboard(0xcc,0,0,0,0,0,0);     // ViceHook's copy of the same press
+        assert(pad::event.load()==Key::None);
+        read(12,false);
+        pad::blockKey=[](int) {};
+        pad::suppressFallback(pad::Focus);  // every tick while the row is focused
+        assert(padBlocks==before);
+        assert(!read(0,true) && pad::event.exchange(Key::None)==Key::Select);
+        read(0,false);
+        assert(read(5,true));                // other buttons pass
+        pad::set(pad::Off);
+        assert(read(12,true));               // out of the row, the game has the pad again
+        read(12,false);
+        pad::larpInput=false;
+        pad::blockKey=nullptr;
+        pad::sdlSeen.store(0);
         shared().alive[2].store(0);
     }
 
@@ -195,8 +265,15 @@ int main() {
     // Save per outfit, switch outfits, character
     preview(j, JCopy, 5); pick(j, JCopy, 5); pass(j, JCopy, 1000);
     gm::world[1] = {outfit(100, {500}), 21};
-    pass(j, J, 4000); assert(worn(J) == Items{A});
+    WardrobeCommit exit{key,key,j.choices.want(5)};
+    for(int i=0;i<30;++i) exit.apply(j,J,t+=50);
+    assert(worn(J) == Items{A});
+    gm::world[1].comps = outfit(100,{500}); // the wardrobe dresses the original actor again
+    for(int i=0;i<30;++i) exit.apply(j,J,t+=50);
+    assert(worn(J) == Items{A});
     gm::world[1] = {outfit(200), 22};
+    exit.apply(j,J,t+=50);
+    assert(worn(J).empty());
     pass(j, J, 4000); assert(worn(J).empty());
     pick(j, J, 60); pass(j, J, 2000); assert(worn(J) == Items{B});
     // clothes swapped in place with our pair still on
@@ -207,6 +284,52 @@ int main() {
     gm::world[3] = {outfit(100, {700}), 31};
     pass(l, L, 4000); assert(worn(L) == Items{700});
     puts("PASS: outfits and characters keep separate choices");
+
+    // Shades on the preview only: the player outside has the same clothes without them
+    {
+        gm::world[2] = {outfit(400), 12};
+        gm::world[2].comps.push_back({0xD49A5421u, 77});
+        Snap seen; assert(snapshot(JCopy, seen) && seen.rest != seen.fp);
+        gm::world[1] = {outfit(400), 24};
+        assert(fpOf(J) == seen.rest);
+        pass(j, J, 2000); assert(worn(J).empty());  // seen before the choice, as in the live trace
+        const Want chosen = j.choices.want(5);
+        assert(store::save(j.key, seen.rest, chosen, {}) && store::save(j.key, seen.fp, chosen, {}));
+        WardrobeCommit out{seen.fp, seen.rest, chosen};
+        for (int i = 0; i < 40; ++i) out.apply(j, J, t += 50);
+        assert(worn(J) == Items{A});
+        WardrobeCommit off{seen.fp, seen.rest, j.choices.want(0)};  // Default takes them off again
+        for (int i = 0; i < 160; ++i) off.apply(j, J, t += 50);
+        assert(worn(J).empty());
+        assert(store::save(j.key, seen.rest, chosen, {}));
+        restart(); gm::world[1].ecs = 25;
+        pass(j, J, 4000); assert(worn(J) == Items{A});
+        for (uint32_t cat : {0xF8BB65BEu, 0x7505EF42u}) {  // armor, then a mask, put on in play
+            gm::world[1].comps = outfit(400);
+            pass(j, J, 2000);
+            gm::world[1].comps = outfit(400);  // the game redresses the body without our gloves
+            gm::world[1].comps.push_back({cat, 88});
+            pass(j, J, 4000); assert(worn(J) == Items{A});
+        }
+        share(j, seen.rest, j.choices.want(60));  // a later choice reaches the looks already seen
+        pass(j, J, 4000); assert(worn(J) == Items{B});
+        puts("PASS: armor and mask keep the outfit's choice");
+        {   // armor takes the jacket off and it stays off; the choice was saved by a build that keyed the jacket
+            auto jacket = outfit(900);
+            jacket.push_back({0xB82D0DBAu, 41});
+            gm::world[1] = {jacket, 26};
+            assert(store::save(j.key, fpOf(J), j.choices.want(5), {}));
+            pass(j, J, 4000); assert(worn(J) == Items{A});
+            gm::world[1].comps = outfit(900);
+            gm::world[1].comps.push_back({0xF8BB65BEu, 88});
+            pass(j, J, 4000); assert(worn(J) == Items{A});
+            gm::world[1].comps = outfit(900);
+            pass(j, J, 4000); assert(worn(J) == Items{A});
+            gm::world[1] = {outfit(400), 24};
+            puts("PASS: a jacket taken off by armor keeps the choice");
+        }
+        puts("PASS: shades on the preview only keep the choice on the player, after a restart too");
+    }
 
     // Restart: cold asset, slow stream, then failure and recovery
     restart(); gm::loaded = false;

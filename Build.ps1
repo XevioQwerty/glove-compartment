@@ -1,5 +1,5 @@
 # Builds Gloves.asi and GlovesUI with the same toolchain as Too Much Baggage (Zig, ViceHook SDK, MinHook).
-param([string]$Tools = (Join-Path $PSScriptRoot '..\..\tools'))
+param([string]$Tools = (Join-Path $PSScriptRoot '..\..\tools'), [switch]$Trace)
 $ErrorActionPreference = 'Stop'
 $zig = Join-Path $tools 'zig-0.17.1\zig-x86_64-windows-0.17.1\zig.exe'
 $sdk = Join-Path $tools 'ViceHook-0.3.2\SDK'
@@ -25,10 +25,12 @@ if ($LASTEXITCODE -ne 0) { throw 'wardrobe test build failed' }
 if ($LASTEXITCODE -ne 0) { throw 'wardrobe checks failed' }
 
 # 2. The ASI and its row art.
-& $zig c++ -target x86_64-windows-gnu -std=c++17 -shared -O2 -Wall -Wextra -Werror `
+$name = if ($Trace) { 'Gloves-trace.asi' } else { 'Gloves.asi' }
+$defines = @(if ($Trace) { '-DGLOVES_TRACE_OUTFIT'; '-DWARDROBE_TRACE' })
+& $zig c++ -target x86_64-windows-gnu -std=c++17 -shared -O2 -Wall -Wextra -Werror @defines `
     -I (Join-Path $mh 'include') -I (Join-Path $sdk 'inc') (Join-Path $PSScriptRoot 'src\Gloves.cpp') $objects `
-    (Join-Path $sdk 'lib\ViceHook.lib') -luser32 -o (Join-Path $build 'Gloves.asi')
+    (Join-Path $sdk 'lib\ViceHook.lib') -luser32 -o (Join-Path $build $name)
 if ($LASTEXITCODE -ne 0) { throw 'Gloves build failed' }
 & (Join-Path $PSScriptRoot 'Rows.ps1') -Destination (Join-Path $build 'GlovesUI')
-Get-FileHash -LiteralPath (Join-Path $build 'Gloves.asi') | Select-Object -ExpandProperty Hash
+Get-FileHash -LiteralPath (Join-Path $build $name) | Select-Object -ExpandProperty Hash
 

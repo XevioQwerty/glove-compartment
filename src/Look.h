@@ -50,6 +50,7 @@ struct Look {
     std::vector<uint32_t> stock;  // the outfit's own gloves
     bool stockKnown = false;
     bool touched = false;         // something other than the stock gloves may be on
+    uint64_t rest = 0;            // the key without extras
 };
 struct Character {
     Hash hash;
@@ -79,11 +80,15 @@ Look& observe(Character& c, Ped ped, const Snap& s, ULONGLONG now) {
     Look& look = c.looks[s.fp];
     if (first) {
         look.want = store::load(c.key, s.fp);
-        // A hat put on or off is the same outfit: use what was saved without it.
+        // An extra put on or off is the same outfit: use what was saved without them.
         if (look.want.kind == Kind::Inherit && s.rest && s.rest != s.fp) look.want = store::load(c.key, s.rest);
         look.stockKnown = store::loadStock(c.key, s.fp, look.stock);
+        // A choice saved before this item counted as an extra: keep it for when the extra comes off.
+        if (look.want.kind != Kind::Inherit && s.rest && s.rest != s.fp && store::load(c.key, s.rest).kind == Kind::Inherit)
+            store::save(c.key, s.rest, look.want, look.stock);
         if (look.want.kind == Kind::Item && !has(c.ours, look.want.item)) c.ours.push_back(look.want.item);
     }
+    look.rest = s.rest;
     bool mine = false;
     for (uint32_t g : s.gloves) mine |= has(c.ours, g);
     if (mine && !look.stockKnown && sameBody && fresh) look.stockKnown = true;  // the clothes changed around our pair: bare hands
@@ -133,3 +138,41 @@ bool restore(Character& c, Ped ped, ULONGLONG now) {
     if (w.kind == Kind::Item && w.item == store::blocked) w = Want{};
     return fit(c, look, ped, w, s, now);
 }
+
+void share(Character& c, uint64_t rest, const Want& w) {
+    for (auto& [key, look] : c.looks)
+        if (rest && look.rest == rest && store::load(c.key, key).kind == Kind::Inherit) look.want = w;
+}
+
+struct WardrobeCommit {
+    uint64_t outfit=0, withoutHat=0;
+    Want want{};
+    ULONGLONG deadline=0;
+    bool reported=false, applied=false;
+
+    bool apply(Character& c, Ped player, ULONGLONG now) {
+        if (!outfit) return false;
+        if (!deadline) deadline=now+6000;
+        if (now>=deadline) {
+            if (!applied) say("Gloves: %s wardrobe exit restore timed out for %016llX", c.name, (unsigned long long)outfit);
+            *this={};
+            return false;
+        }
+        Snap live;
+        if (!snapshot(player,live)) return false;
+        const bool matches=live.fp==outfit || (withoutHat && live.rest==withoutHat);
+        if (!reported) {
+            say("Gloves: %s wardrobe exit outfit %016llX, selected %016llX (%s)", c.name,
+                (unsigned long long)live.fp, (unsigned long long)outfit, matches?"matched":"waiting for match");
+            reported=true;
+        }
+        if (!matches || now<deadline-5750 || (want.kind==Kind::Item && want.item==store::blocked)) return false;
+        Look& look=observe(c,player,live,now);
+        // The player can match without the preview's hat or shades: the confirmed choice goes there too, Default included.
+        look.want=want;
+        if (!fit(c,look,player,want,live,now)) return false;
+        if (!applied) say("Gloves: %s wardrobe exit choice applied on player (%08X)", c.name,want.item);
+        applied=true;
+        return true;
+    }
+};

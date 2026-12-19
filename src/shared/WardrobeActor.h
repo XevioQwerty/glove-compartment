@@ -17,17 +17,44 @@ bool match(const Actor& a,const Actor& b,unsigned i) {
     if(!a.vt || !a.model || a.type!=3 || b.vt!=a.vt || b.type!=3 ||
        b.model!=a.model || !(b.flags&1) || !b.id || (b.id&0xffff)!=i) return false;
     float dx=b.x-a.x+32.f*(b.tileX-a.tileX),dy=b.y-a.y+32.f*(b.tileY-a.tileY),dz=b.z-a.z;
-    return dx*dx+dy*dy+dz*dz<4.f;
+    return dx*dx+dy*dy+dz*dz<9.f;  // Chapter 3 safehouse: the copy stood 2.09 m away
 }
-int findActor(const Actor* pool,unsigned n,unsigned player) {
+int findActor(const Actor* pool,unsigned n,unsigned player,bool report=false) {
     if(player>=n || (pool[player].flags&1)) return -1;
     int found=-1;
+    unsigned matches=0, sameModel=0, visible=0, validSlot=0;
+    float nearestDistanceSquared=-1.f;
     for(unsigned i=0;i<n;++i) {
-        if(i==player || !match(pool[player],pool[i],i)) continue;
-        if(found!=-1) return -1;
+        if(i==player) continue;
+        const Actor& a=pool[player];
+        const Actor& b=pool[i];
+        if(report && a.vt && a.model && b.vt==a.vt && b.type==3 && b.model==a.model) {
+            ++sameModel;
+            if(b.flags&1) {
+                ++visible;
+                if(b.id && (b.id&0xffff)==i) {
+                    ++validSlot;
+                    const float dx=b.x-a.x+32.f*(b.tileX-a.tileX);
+                    const float dy=b.y-a.y+32.f*(b.tileY-a.tileY);
+                    const float dz=b.z-a.z;
+                    const float distance=dx*dx+dy*dy+dz*dz;
+                    if(distance>=0.f && (nearestDistanceSquared<0.f || distance<nearestDistanceSquared))
+                        nearestDistanceSquared=distance;
+                }
+            }
+        }
+        if(!match(a,b,i)) continue;
+        ++matches;
         found=int(i);
+        if(!report && matches>1) return -1;
     }
-    return found;
+    if(report) {
+        char line[180];
+        std::snprintf(line,sizeof(line),ROW_LOG ": wardrobe pool: same model=%u visible=%u valid slots=%u within range=%u nearest squared=%.2f",
+            sameModel,visible,validSlot,matches,double(nearestDistanceSquared));
+        logLine(line);
+    }
+    return matches==1?found:-1;
 }
 // Some runners reserve the whole pool but leave unused pages uncommitted.
 bool readSmallChunks(Addr data,Actor (&snapshot)[600],const char** failure=nullptr) {
@@ -67,7 +94,8 @@ struct Guard {
     Guard(){game<void(*)(Addr)>(0x4b40)(lock);}
     ~Guard(){game<void(*)(Addr)>(0x4d9dab0)(lock);}
 };
-Ped wardrobeActor(Ped player) {
+Ped wardrobeActor(Ped player, const char*& lookup,bool report=false) {
+    lookup = "invalid player or ped pool";
     static Ped cached{};
     Guard guard;
     auto resolve=game<Addr(*)(Ped*)>(0x350170);
@@ -79,23 +107,36 @@ Ped wardrobeActor(Ped player) {
        (real-pool.data)%sizeof(Actor) || (real-pool.data)/sizeof(Actor)>=pool.n) return {};
     unsigned index=unsigned((real-pool.data)/sizeof(Actor));
     Actor a{},b{};
+    lookup = "player slot unreadable or mismatched";
     if(!copy(real,a) || (a.id&0xffff)!=index) return {};
-    if(a.flags&1) return player;
+    if(a.flags&1) { lookup = "visible player"; return player; }
     if(cached.valid()) {
         Addr addr=resolve(&cached);
         if(addr && copy(addr,b) && (b.id&0xffff)<pool.n &&
-           addr==pool.data+(b.id&0xffff)*sizeof(Actor) && match(a,b,b.id&0xffff)) return cached;
+           addr==pool.data+(b.id&0xffff)*sizeof(Actor) && match(a,b,b.id&0xffff)) {
+            lookup = "cached wardrobe actor";
+            return cached;
+        }
         cached={};
     }
     static Actor snapshot[600];
-    if(!copy(pool.data,snapshot) && !readSmallChunks(pool.data,snapshot)) return {};
-    int chosen=findActor(snapshot,pool.n,index);
+    // Chapter 3 was verified on Vodka with the original full-pool path.
+    static const bool vodka=pad::isRunner(L"vodka.exe");
+    const bool fullRead = copy(pool.data,snapshot);
+    if(!fullRead) {
+        lookup = "full ped pool read unavailable";
+        if(vodka || !readSmallChunks(pool.data,snapshot,&lookup)) return {};
+    }
+    int chosen=findActor(snapshot,pool.n,index,report);
+    lookup = fullRead ? "full pool read: no unique match" : "chunked pool read: no unique match";
     if(chosen<0) return {};
     Addr target=pool.data+chosen*sizeof(Actor);
     // Same handle conversion as PLAYER_PED_ID (5172957).
     alignas(16) Ped out{};
     game<void(*)(Addr,Ped*,unsigned)>(0x2a6520)(target,&out,2);
+    lookup = "wardrobe actor handle failed validation";
     if(!out.valid() || resolve(&out)!=target) return {};
+    lookup = fullRead ? "full pool read: wardrobe actor matched" : "chunked pool read: wardrobe actor matched";
     cached=out;
     return out;
 }

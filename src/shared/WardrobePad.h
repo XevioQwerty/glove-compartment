@@ -5,6 +5,17 @@ struct Reading { void* table; uint64_t refs; void* device; uint64_t sequence, ti
 using Read = bool (*)(const Reading*,State*);
 Read original=nullptr;
 void* target=nullptr;
+bool larpInput=false;
+bool isRunner(const wchar_t* executable) {
+    wchar_t runner[MAX_PATH]{};
+    const DWORD length=GetModuleFileNameW(nullptr,runner,MAX_PATH);
+    const wchar_t* name=length && length<MAX_PATH?wcsrchr(runner,L'\\'):nullptr;
+    return name && !_wcsicmp(name+1,executable);
+}
+using BlockKey = void (*)(int);
+BlockKey blockKey=nullptr;
+std::atomic<ULONGLONG> sdlSeen{0};  // last time the runner read the pad through SDL
+bool sdlReading() { const ULONGLONG at=sdlSeen.load(); return at && GetTickCount64()-at<500; }
 enum Route : int { Off, Last, Focus, List };
 auto& state=shared().state;
 auto& expiry=shared().expiry;
@@ -52,10 +63,55 @@ bool fresh(Key button,int via) {
         if(slot.compare_exchange_weak(old,at<<1|ULONGLONG(via))) return true;
     }
 }
+void suppressFallback(int route) {
+    if (!larpInput || route==Off) return;
+    if (blockKey) blockKey(VK_DOWN);
+    if (route==Last) return;
+    if (blockKey) {
+        for (int vk : {VK_UP,VK_LEFT,VK_RIGHT,VK_RETURN,VK_ESCAPE,VK_BACK}) blockKey(vk);
+    } else blockGameInput(VH_BLOCK_KEYBOARD);
+    // VH_BLOCK_PAD_NAV also blanks ViceHook 0.19's SDL reads, beneath our filter, which would then see no presses.
+    if(!sdlReading()) blockGameInput(2);
+}
+constexpr uint32_t controlHash(const char* text) {
+    uint32_t hash=0;
+    for(;*text;++text) {
+        hash+=static_cast<unsigned char>(*text);
+        hash+=hash<<10;
+        hash^=hash>>6;
+    }
+    hash+=hash<<3;
+    hash^=hash>>11;
+    return hash+(hash<<15);
+}
+void suppressFrontend(int route) {
+    if (!larpInput || route==Off) return;
+    constexpr uint32_t down=controlHash("input_frontend_down");
+    constexpr uint32_t focused[]={controlHash("input_frontend_up"),controlHash("input_frontend_left"),
+        controlHash("input_frontend_right"),controlHash("input_frontend_accept"),controlHash("input_frontend_cancel")};
+    for(int group : {0,2}) {
+        PAD::DISABLE_CONTROL_ACTION(group,down,TRUE);
+        if(route!=Last) for(uint32_t control : focused) PAD::DISABLE_CONTROL_ACTION(group,control,TRUE);
+    }
+}
 void keyboard(DWORD key, WORD, BYTE, BOOL, BOOL alt, BOOL held, BOOL released) {
     if(key==VK_UP||key==VK_DOWN||key==VK_LEFT||key==VK_RIGHT||key==VK_RETURN||key==VK_ESCAPE||key==VK_BACK)
         trace('K',int(key),(held?1:0)|(released?2:0)|(alt?4:0)|(GetTickCount64()>expiry.load()?8:0),state.load());
     if(alt || held || released || GetTickCount64()>expiry.load()) return;
+    // ViceHook exposes raw pad transitions as virtual keys, even while its game input is blocked.
+    const DWORD rawKey=key;
+    switch(key) {
+        case 0xcbu: key=VK_UP; break;
+        case 0xccu: key=VK_DOWN; break;
+        case 0xcdu: key=VK_LEFT; break;
+        case 0xceu: key=VK_RIGHT; break;
+        case 0xc3u: key=VK_RETURN; break;
+        case 0xc4u: key=VK_ESCAPE; break;
+        default: break;
+    }
+    // GameInput owns the pad when available. Do not feed the same edge from both hooks.
+    const bool padKey=key!=rawKey;
+    if(padKey && (!larpInput || sdlReading())) return;
     Key button;
     switch(key) {
         case VK_UP: button=Key::Up; break;
@@ -70,14 +126,15 @@ void keyboard(DWORD key, WORD, BYTE, BOOL, BOOL alt, BOOL held, BOOL released) {
     int now=state.load();
     const int route=now&255;
     if(!(route==Focus || route==List || (route==Last && button==Key::Down))) return;
-    if(!fresh(button,1)) { trace('d',int(button)); return; }
+    if(!fresh(button,padKey?0:1)) { trace('d',int(button)); return; }
     if(route==Last) {
         const int first=nextSlot(0);
         if(!first || !state.compare_exchange_strong(now,Focus | first<<8)) return;
     }
     // Blocking a key VIctory turns into a pad bit makes it look released and then
     // pressed again, which is a second press. Block only when there is no filter.
-    if(!target) blockGameInput(VH_BLOCK_KEYBOARD);
+    if(larpInput) suppressFallback(Focus);
+    else if(!target) blockGameInput(VH_BLOCK_KEYBOARD);
     Key empty=Key::None;
     const bool stored=event.compare_exchange_strong(empty,button);
     trace('k',int(button),stored,state.load());
@@ -133,6 +190,43 @@ bool read(const Reading* packet,State* out) {
     out->buttons=filter.apply(*packet,out->buttons);
     ReleaseSRWLockExclusive(&lock);
     return true;
+}
+// LARP reads its pad with SDL_GetGamepadButton, which ViceHook's XInput-only
+// blocking does not reach. Feed each answer through the same filter as GameInput.
+using SdlButton=bool (*)(void*,int);
+SdlButton sdlOriginal=nullptr;
+void* sdlTarget=nullptr;
+bool sdlButton(void* gamepad,int button) {
+    const bool down=sdlOriginal(gamepad,button);
+#ifdef WARDROBE_TRACE
+    {  // every change the runner reads, per pad handle: S button down handle
+        static SRWLOCK seenLock=SRWLOCK_INIT;
+        static void* handles[4]{};
+        static bool last[4][32]{};
+        AcquireSRWLockExclusive(&seenLock);
+        int h=0;
+        while(h<3 && handles[h] && handles[h]!=gamepad) ++h;
+        handles[h]=gamepad;
+        if(button>=0 && button<32 && last[h][button]!=down) { last[h][button]=down; trace('S',button,down,h*1000+(state.load()&255)); }
+        ReleaseSRWLockExclusive(&seenLock);
+    }
+#endif
+    // South, east, d-pad up, down, left, right.
+    const unsigned bit=button==0?4u:button==1?8u:button>=11 && button<=14?64u<<(button-11):0u;
+    if(!bit) return down;
+    static SRWLOCK lock=SRWLOCK_INIT;
+    static Filter filter;
+    static unsigned held=0;
+    static uint64_t sequence=0;
+    static void* device=nullptr;
+    AcquireSRWLockExclusive(&lock);
+    if(gamepad!=device) { device=gamepad; held=0; }
+    held=down?held|bit:held&~bit;
+    const ULONGLONG now=GetTickCount64();
+    sdlSeen.store(now);
+    const unsigned passed=filter.apply(Reading{nullptr,0,gamepad,++sequence,now},held);
+    ReleaseSRWLockExclusive(&lock);
+    return (passed&bit)!=0;
 }
 // Watch shop controllers as they are constructed. Verify the full live
 // Accessories path before accepting any address, including recycled ones.
@@ -216,11 +310,25 @@ void hook() {
         return;
     }
     minHookReady=true;
+    const bool larp=isRunner(L"larp.exe");
     auto fn=gamepadReader(Addr(GetModuleHandleW(nullptr)));
     if(fn && MH_CreateHook(fn,reinterpret_cast<void*>(read),reinterpret_cast<void**>(&original))==MH_OK &&
         MH_EnableHook(fn)==MH_OK) {
         target=fn;
         logLine(scanned?ROW_LOG ": GameInput ready (reader found by scan)":ROW_LOG ": GameInput ready");
+    } else if(larp) {
+        const HMODULE vh=GetModuleHandleW(L"ViceHook.dll");
+        blockKey=reinterpret_cast<BlockKey>(GetProcAddress(vh,"blockGameKey"));
+        larpInput=blockKey && GetProcAddress(vh,"getPadState") && nativeExists(0xF863094301664992ull);
+        logLine(larpInput?ROW_LOG ": LARP wardrobe input ready (ViceHook keyboard and pad)":
+            ROW_LOG ": LARP wardrobe input needs a newer ViceHook; keyboard fallback only");
+        const HMODULE sdl=GetModuleHandleW(L"SDL3.dll");
+        void* button=sdl?reinterpret_cast<void*>(GetProcAddress(sdl,"SDL_GetGamepadButton")):nullptr;
+        if(larpInput && button && MH_CreateHook(button,reinterpret_cast<void*>(sdlButton),reinterpret_cast<void**>(&sdlOriginal))==MH_OK &&
+            MH_EnableHook(button)==MH_OK) {
+            sdlTarget=button;
+            logLine(ROW_LOG ": LARP SDL pad filter ready");
+        } else logLine(ROW_LOG ": LARP SDL pad filter unavailable; the game may also see pad presses");
     } else logLine(ROW_LOG ": GameInput unavailable; keyboard navigation available");
 
     constexpr unsigned char ctor[]={0x56,0x57,0x48,0x83,0xec,0x28,0x48,0x89,0xce,0xe8,0x42,0xe0,0xd5,0xff,0x48,0x8d};
@@ -255,8 +363,11 @@ void stop() {
         shared().factory.store(0);
         if(factory) MH_DisableHook(factory);
         if(target) MH_DisableHook(target);
+        if(sdlTarget) MH_DisableHook(sdlTarget);
+        sdlTarget=nullptr;
         if(minHookReady) MH_Uninitialize();
         minHookReady=false;
+        larpInput=false;
         event.store(Key::None);
         shared().held.store(0);
         target=factory=nullptr;

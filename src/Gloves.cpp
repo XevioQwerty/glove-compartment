@@ -63,10 +63,12 @@ Ped companion(int active, Ped player) {
     const Ped ped = PERSCHAR::_GET_PERSCHAR_PED_INDEX(record);
     return exists(ped) && !(ped == player) ? ped : Ped{};
 }
+bool gameplayVisible() {
+    return !STREAMING::IS_PLAYER_SWITCH_IN_PROGRESS() && CAM::IS_SCREEN_FADED_IN() && CAM::IS_GAMEPLAY_CAM_RENDERING();
+}
 bool freeRoam() {
     uint8_t mission = 1;
-    return readGame(kMissionFlagRva, mission) && mission == 0 && !STREAMING::IS_PLAYER_SWITCH_IN_PROGRESS() &&
-           CAM::IS_SCREEN_FADED_IN() && CAM::IS_GAMEPLAY_CAM_RENDERING();
+    return readGame(kMissionFlagRva, mission) && mission == 0 && gameplayVisible();
 }
 #include "GloveRow.h"
 
@@ -86,16 +88,27 @@ void run() {
         for (;;) WAIT(60000);
     }
     wardrobe::pad::start();
-    logLine("Gloves 1.2.3: ready. Wardrobe, Accessories, below the last row.");
+    logLine("Gloves 1.2.4: ready. Wardrobe, Accessories, below the last row.");
     while (true) {
         const Ped player = PLAYER::PLAYER_PED_ID();
         const int active = exists(player) ? playerCharacter(player) : -1;
         const bool roaming = active >= 0 && freeRoam();
+#ifdef GLOVES_TRACE_OUTFIT
+        trace::watch(player);
+#endif
         if (wardrobe::tick(active, player, roaming)) { WAIT(0); continue; }
         const ULONGLONG now = GetTickCount64();
         bool busy = false;
+        bool settlingPlayer = false;
+        if (active >= 0 && gameplayVisible()) {
+            auto& commit=wardrobe::commits[size_t(active)];
+            if (commit.outfit) {
+                commit.apply(characters[size_t(active)],player,now);
+                settlingPlayer = commit.outfit != 0;
+            }
+        }
         if (roaming) {
-            restore(characters[size_t(active)], player, now);
+            if (!settlingPlayer) restore(characters[size_t(active)], player, now);
             busy = characters[size_t(active)].fitter.busy();
             // The other protagonist keeps their gloves too, checked a few times a second at most.
             Character& other = characters[size_t(1 - active)];
@@ -106,7 +119,7 @@ void run() {
             }
             busy |= other.fitter.busy();
         }
-        WAIT(busy ? 50 : roaming ? 100 : 40);
+        WAIT(busy || settlingPlayer ? 50 : roaming ? 100 : 40);
     }
 }
 }  // namespace

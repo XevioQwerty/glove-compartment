@@ -1,5 +1,14 @@
 # Changelog
 
+## v1.2.4
+
+- Gloves no longer disappear when you leave the wardrobe in an outfit whose preview wears shades.
+- Putting on a hat, glasses, mask, headgear or body armor keeps your gloves. This includes Lucia losing her jacket to body armor.
+- Fixes "outfit not ready" at the Chapter 3 safehouse, where the wardrobe character stands a little further from you.
+- LARP City: adds keyboard and controller support for the row. The controller no longer jumps to the top or gets stuck. This needs LARP to read the controller through SDL (see the guide).
+
+Your saved choices in `Gloves.ini` carry over.
+
 ## v1.2.3
 
 Fixes a wardrobe compatibility issue where Gloves could refuse to open and Stash Bags could fail to preview or save. The mods now retry with smaller reads if the full wardrobe character pool cannot be read. Thanks to Patu and Wango for testing.

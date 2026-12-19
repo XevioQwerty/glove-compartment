@@ -2,6 +2,9 @@
 // The Gloves row under Accessories. Same controls and look as the Stash Bags row.
 #define ROW_SLOT 2
 #define ROW_LOG "Gloves"
+#ifdef GLOVES_TRACE_OUTFIT
+#include "OutfitTrace.h"
+#endif
 namespace wardrobe {
 #include "shared/WardrobeMenu.h"
 namespace preview {
@@ -19,6 +22,7 @@ struct Selector {
     ULONGLONG moved = 0, repeated = 0;
     bool told = false;
 } selector;
+std::array<WardrobeCommit,2> commits{};
 
 // Row art is rendered by Rows.ps1 in the typeface of the Stash Bags row. Each text strip is loaded the first time it shows.
 int art(const char* name) {
@@ -105,7 +109,12 @@ void choose(Character& c, Look* look, const Snap& s, Key button, ULONGLONG now) 
             if (w.item && w.item == store::blocked) store::blocked = 0;
             if (s.rest && s.rest != s.fp) store::save(c.key, s.rest, w, look->stock);
             if (!store::save(c.key, s.fp, w, look->stock)) showNotification("Gloves: could not write Gloves.ini. This choice lasts until you quit.");
+            share(c, s.rest, w);
+            commits[size_t(&c-characters.data())]={s.fp,s.rest,w};
             say("Gloves: %s saved choice %d item %08X for outfit %016llX", c.name, selector.draft, w.item, (unsigned long long)s.fp);
+#ifdef GLOVES_TRACE_OUTFIT
+            trace::arm(s);
+#endif
             selector.mode = Mode::Focus;
         } else if (button != Key::None) {
             selector.draft = button == Key::Left ? (selector.draft + n - 1) % n : button == Key::Right ? (selector.draft + 1) % n
@@ -148,9 +157,14 @@ bool tick(int who, Ped player, bool roaming) {
     visible = true;
     Character& c = characters[size_t(who)];
     bool mine = false;
+    const int beforeRoute=pad::state.load();
     const Key button = enter(v, mine);
+    if ((beforeRoute>>8)==ROW_SLOT && !mine && v.cursor!=v.watchIndex && pad::larpInput)
+        say("Gloves: LARP stock focus moved from row %d to %d while Gloves was active", v.watchIndex, v.cursor);
     static const bool canPreview = supported();
-    const Ped actor = canPreview ? preview::wardrobeActor(player) : Ped{};
+    const char* lookup = "wardrobe actor routine signature did not match";
+    const bool opening = mine && selector.mode == Mode::Focus && button == Key::Select;
+    const Ped actor = canPreview ? preview::wardrobeActor(player, lookup, opening) : Ped{};
     static Ped last{};
     if (!(actor == last)) {
         last = actor;
@@ -162,6 +176,9 @@ bool tick(int who, Ped player, bool roaming) {
     if (!mine) selector.mode = Mode::Stock;
     else {
         const Mode before = selector.mode;
+        if (before == Mode::Focus && button == Key::Select && !look)
+            say("Gloves: %s wardrobe outfit unavailable (%s; %s)", c.name, lookup,
+                actor.valid() ? "outfit snapshot rejected" : "no actor handle");
         choose(c, look, s, before == Mode::Stock ? Key::None : button, now);
         leave(selector.mode == Mode::Stock, selector.mode == Mode::List, button);
         if (before != selector.mode) dbg("Gloves: wardrobe mode=%d action=%d", int(selector.mode), int(button));

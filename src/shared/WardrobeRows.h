@@ -101,8 +101,12 @@ Key enter(const View& v,bool& mine) {
     if(!(now>>8)) {
         const int route=v.cursor==v.watchIndex?pad::Last:pad::Off;
         if(now==route || pad::state.compare_exchange_strong(now,route)) pad::expiry.store(GetTickCount64()+400);
+        pad::suppressFallback(route);
+        pad::suppressFrontend(route);
         return Key::None;
     }
+    pad::suppressFallback(now&255);
+    pad::suppressFrontend(now&255);
     const Key taken=mine?pad::event.exchange(Key::None):Key::None;
     if(taken!=Key::None) pad::trace('E',int(taken),ROW_SLOT,pad::state.load());
     return taken;

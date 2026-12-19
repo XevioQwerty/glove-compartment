@@ -4,7 +4,7 @@
 struct Snap {
     std::vector<gm::Comp> comps;
     unsigned ecs = 0;
-    uint64_t fp = 0, rest = 0;  // rest: the key without any hat, so a hat put on or off keeps the outfit
+    uint64_t fp = 0, rest = 0;  // rest: the key without extras (hat, shades, mask, armor, jacket), so putting one on or off keeps the outfit
     std::vector<uint32_t> gloves;  // sorted items in the `gloves` category
 };
 // Hiding the hat takes its piece out of the list but it is still part of the outfit: the key keeps counting it,
@@ -12,14 +12,26 @@ struct Snap {
 struct HatMemory { unsigned ecs = 0; uint32_t cat = 0, item = 0; uint64_t rest = 0; };
 HatMemory hatMemory[4];
 bool isHat(uint32_t cat) { return cat == 0x9925C067u || cat == 0xB8F8D0AEu; }
+// Extras go on and off outside the outfit: the wardrobe copy can wear shades the player does not, and armor or
+// a mask comes on in play. Seen live: hats, shades, a mask, body armor and headgear. Other variants come from the VISE wardrobe source.
+bool isExtra(uint32_t cat) {
+    for (uint32_t c : {0x9925C067u, 0x1D79B81Cu, 0xF9C3EB12u, 0xB8F8D0AEu,  // hats
+                       0xD49A5421u, 0xBE054C73u, 0x1C1DD8CEu,               // shades
+                       0x7505EF42u, 0xAD29236Eu, 0xD06BD5B2u,               // masks
+                       0xF8BB65BEu,                                          // body armor, seen live
+                       0xBCC9A791u,                                          // headgear, seen live
+                       0xB82D0DBAu})  // jacket: armor takes Lucia's off and leaves it off, seen live
+        if (cat == c) return true;
+    return false;
+}
 bool snapshot(Ped ped, Snap& s) {
     s = Snap{};
     if (!ped.valid() || !gm::readComps(ped, s.comps, &s.ecs)) return false;
-    fp::Builder key(false), rest(false);
+    fp::Builder key(false), rest(false), bare(false);  // rest: no hat. bare: no extras
     uint32_t hat = 0, hatCat = 0;
     for (const auto& c : s.comps) {
         if (!key.add(c.cat, c.item)) return false;
-        if (isHat(c.cat)) { hat = c.item; hatCat = c.cat; } else rest.add(c.cat, c.item);
+        if (isHat(c.cat)) { hat = c.item; hatCat = c.cat; } else { rest.add(c.cat, c.item); if (!isExtra(c.cat)) bare.add(c.cat, c.item); }
         if (c.cat == fp::kGloves) s.gloves.push_back(c.item);
     }
     HatMemory* mem = nullptr;
@@ -28,7 +40,7 @@ bool snapshot(Ped ped, Snap& s) {
     if (hat) { mem->cat = hatCat; mem->item = hat; mem->rest = rest.id(); }
     else if (mem->item && mem->rest == rest.id()) key.add(mem->cat, mem->item);
     else mem->item = 0;
-    s.rest = rest.id();
+    s.rest = bare.id();
     std::sort(s.gloves.begin(), s.gloves.end());
     s.fp = key.id();
     return s.fp != 0;

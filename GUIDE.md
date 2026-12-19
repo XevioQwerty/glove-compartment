@@ -19,7 +19,13 @@ When Too Much Baggage is also installed, the two mods share one input hook, and 
 | Vodka 18 Dec 2026 update (`6B234131`) | 0.14.2 | ✅ | ✅ | ✅ Tested by author | 2026-12-18 |
 | Vodka, earlier builds ² | 0.13.0, 0.14.0, 0.14.2 | ✅ | ✅ | ✅ Tested by author with 1.2.1 | 2026-12-18 |
 | Vodka, other builds (including RDNA builds) | 0.3.2 or newer | should work | should work | ⚪ Untested. Send logs if the `GameInput` line says unavailable | – |
-| AmericasLauncher / LarpCity, larp, VIctory | 0.3.2 or newer | should work | ❌ keyboard only | ⚪ Untested. Send logs if not | – |
+| Vodka 0.8.1 (runtime PE timestamp `6B261629`) | 0.19.0 | See test notes | See test notes | Author tested this mod individually | 2026-12-19 |
+| CNF Larp Community v1.4-rc.2 (`d659cb9a8f76`) through Americas Launcher ⁴ | 0.19.0 | See test notes | See test notes | Author tested this mod individually | 2026-12-19 |
+| VIctory and other larp builds | 0.3.2 or newer | should work | Depends on the runner and ViceHook | Untested with 1.2.4 | – |
+
+The 19 December live passes used ViceHook 0.19.0 (release `5a42e27`) and earlier test binaries. The final headgear fix passed offline checks and is awaiting an in-game retest.
+
+⁴ Controller support needs LARP to read the pad through SDL; the log then shows `LARP SDL pad filter ready` instead of `GameInput ready`. Tested with a DualSense after copying the runner's `bin\sdl\SDL3.dll` to `bin\SDL3.dll`; `play.log` then reports SDL3 input. Without that the runner reads the controller directly and the menu may still jump. This copy turns off DualSense adaptive triggers and light bar effects.
 
 ² Builds listed in the mod: PE timestamp `6B1B6AAC`, `6B1D04ED` or `6B1DABC2`. Only `6B1DABC2` was tested, with 1.2.1. The log line above is the easy way to check any build.
 
