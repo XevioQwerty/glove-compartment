@@ -23,7 +23,7 @@ When Too Much Baggage is also installed, the two mods share one input hook, and 
 | CNF Larp Community v1.4-rc.2 (`d659cb9a8f76`) through Americas Launcher ⁴ | 0.19.0 | See test notes | See test notes | Author tested this mod individually | 2026-12-19 |
 | VIctory and other larp builds | 0.3.2 or newer | should work | Depends on the runner and ViceHook | Untested with 1.2.4 | – |
 
-The 19 December live passes used ViceHook 0.19.0 (release `5a42e27`) and earlier test binaries. The final headgear fix passed offline checks and is awaiting an in-game retest.
+The author confirmed that the final release build, including the headgear fix, worked on both runners with ViceHook 0.19.0 (release `5a42e27`).
 
 ⁴ Controller support needs LARP to read the pad through SDL; the log then shows `LARP SDL pad filter ready` instead of `GameInput ready`. Tested with a DualSense after copying the runner's `bin\sdl\SDL3.dll` to `bin\SDL3.dll`; `play.log` then reports SDL3 input. Without that the runner reads the controller directly and the menu may still jump. This copy turns off DualSense adaptive triggers and light bar effects.
 
